@@ -34,6 +34,7 @@ local Config = {
 		FlySpeedUp    = { Enum.KeyCode.RightBracket },
 		WalkSpeedDown = { Enum.KeyCode.Minus },
 		WalkSpeedUp   = { Enum.KeyCode.Equals },
+		WalkSpeedKey  = { Enum.KeyCode.X },
 		WalkFling     = { Enum.KeyCode.T },
 		FlingPowerDown = { Enum.KeyCode.Comma },
 		FlingPowerUp   = { Enum.KeyCode.Period },
@@ -63,7 +64,7 @@ local Config = {
 
 	Noclip = { Enabled = false },
 
-	Walk = { Enabled = false, Speed = 16, Step = 4 },
+	Walk = { Enabled = false, Speed = 16, Step = 4, Mode = "Always", Active = false },
 
 	Kills = { Enabled = true, Window = 6 },
 
@@ -983,10 +984,11 @@ RunService.RenderStepped:Connect(function()
 	end
 
 	local walk = Config.Walk
-	if walk.Enabled and not fly.Enabled then
+	local walkOn = walk.Enabled and not fly.Enabled and (walk.Mode == "Always" or walk.Active)
+	if walkOn then
 		if origWalk == nil then origWalk = hum.WalkSpeed end
 		hum.WalkSpeed = walk.Speed
-	elseif not walk.Enabled and origWalk ~= nil then
+	elseif origWalk ~= nil then
 		hum.WalkSpeed = origWalk
 		origWalk = nil
 	end
@@ -3104,22 +3106,17 @@ do
 		local track = Instance.new("Frame")
 		track.AnchorPoint = Vector2.new(1, 0.5)
 		track.Position = UDim2.new(1, -4, 0.5, 0)
-		track.Size = UDim2.new(0, 38, 0, 20)
+		track.Size = UDim2.new(0, 38, 0, 3)
 		track.BackgroundColor3 = T.Off
 		track.BorderSizePixel = 0
 		track.ZIndex = 3
 		track.Parent = row
-		corner(track, 2)
-		local knob = Instance.new("Frame")
-		knob.AnchorPoint = Vector2.new(0, 0.5)
-		knob.Position = UDim2.new(0, 3, 0.5, 0)
-		knob.Size = UDim2.new(0, 14, 0, 14)
-		knob.BackgroundColor3 = Color3.new(1, 1, 1)
-		knob.BorderSizePixel = 0
-		knob.ZIndex = 4
-		knob.Parent = track
-		knob:SetAttribute("keep", true)
-		corner(knob, 7)
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(0, 0, 1, 0)
+		fill.BackgroundColor3 = T.Accent
+		fill.BorderSizePixel = 0
+		fill.ZIndex = 4
+		fill.Parent = track
 
 		if keyText then
 			local badge = Instance.new("TextLabel")
@@ -3127,19 +3124,13 @@ do
 			badge.Position = UDim2.new(1, -50, 0.5, 0)
 			badge.Size = UDim2.new(0, 0, 0, 20)
 			badge.AutomaticSize = Enum.AutomaticSize.X
-			badge.BackgroundColor3 = T.Bg
-			badge.BorderSizePixel = 0
+			badge.BackgroundTransparency = 1
 			badge.Font = Enum.Font.Code
 			badge.TextSize = 10
 			badge.TextColor3 = T.SubText
-			badge.Text = keyText
+			badge.Text = "[" .. keyText .. "]"
 			badge.ZIndex = 3
 			badge.Parent = row
-			corner(badge, 5)
-			stroke(badge, T.Stroke, 1)
-			local bp = Instance.new("UIPadding", badge)
-			bp.PaddingLeft = UDim.new(0, 7)
-			bp.PaddingRight = UDim.new(0, 7)
 		end
 
 		local hit = hitButton(row)
@@ -3156,8 +3147,8 @@ do
 				U.notify(text .. " : " .. (on and "ON" or "OFF"))
 			end
 			prev = on
+			tw(fill, { Size = on and UDim2.new(1, 0, 1, 0) or UDim2.new(0, 0, 1, 0) }, 0.22)
 			tw(track, { BackgroundColor3 = on and T.Accent or T.Off }, 0.22)
-			tw(knob, { Position = on and UDim2.new(0, 21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) }, 0.28, Enum.EasingStyle.Back)
 		end)
 		register(row, text)
 	end
@@ -3453,7 +3444,16 @@ do
 	makeCard("Général", "★", { "Home", "Movement" })
 	makeToggle("Noclip", function() return Config.Noclip.Enabled end, setNoclip, keyLabel(Config.Keys.Noclip))
 	makeToggle("Saut infini", function() return Config.InfJump.Enabled end, setInfJump, keyLabel(Config.Keys.InfJump))
-	makeToggle("Walk Speed perso", function() return Config.Walk.Enabled end, setWalkEnabled)
+	makeToggle("Walk Speed perso", function() return Config.Walk.Enabled end, setWalkEnabled, keyLabel(Config.Keys.WalkSpeedKey))
+	makeSegment("Activation Walk Speed", {
+		{ "Toujours", "Always" },
+		{ "1 appui", "Toggle" },
+		{ "Maintenir", "Hold" },
+	}, function() return Config.Walk.Mode end, function(v)
+		Config.Walk.Mode = v
+		Config.Walk.Active = false
+		refreshUI()
+	end)
 	makeStepper("Walk Speed", function() return Config.Walk.Speed end, setWalkSpeed, Config.Walk.Step, 0, 200)
 	makeToggle("Jump Power perso", function() return Config.Jump.Enabled end, setJumpEnabled)
 	makeStepper("Jump Power", function() return Config.Jump.Power end, setJumpPower, Config.Jump.Step, Config.Jump.Min, Config.Jump.Max)
@@ -3718,7 +3718,7 @@ do
 	makeNote("Clique sur une touche pour la changer, Échap pour annuler.")
 
 	local keybindGroups = {
-		{ "Movement", { "Fly", "Noclip", "InfJump", "WalkSpeedUp", "WalkSpeedDown", "JumpPowerUp", "JumpPowerDown", "FlySpeedUp", "FlySpeedDown" } },
+		{ "Movement", { "Fly", "Noclip", "InfJump", "WalkSpeedKey", "WalkSpeedUp", "WalkSpeedDown", "JumpPowerUp", "JumpPowerDown", "FlySpeedUp", "FlySpeedDown" } },
 		{ "Combat", { "Aimbot", "SilentAim", "Camlock", "RapidFire", "AutoFire", "FastMod" } },
 		{ "Visuals", { "ESP" } },
 		{ "Troll", { "WalkFling", "FlingPowerUp", "FlingPowerDown" } },
@@ -5710,6 +5710,14 @@ do
 			addWalkSpeed(-Config.Walk.Step)
 		elseif keyIn(keys.WalkSpeedUp, k) then
 			addWalkSpeed(Config.Walk.Step)
+		elseif keyIn(keys.WalkSpeedKey, k) then
+			local w = Config.Walk
+			if w.Mode == "Hold" then
+				w.Active = true
+			elseif w.Mode == "Toggle" then
+				w.Active = not w.Active
+				U.notify("Walk Speed : " .. (w.Active and "ON" or "OFF"))
+			end
 		elseif keyIn(keys.ViewStop, k) then
 			stopView()
 			U.notify("View arrêté")
@@ -5726,6 +5734,10 @@ do
 	UIS.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			BTf.onRelease()
+		elseif input.UserInputType == Enum.UserInputType.Keyboard
+			and keyIn(Config.Keys.WalkSpeedKey, input.KeyCode)
+			and Config.Walk.Mode == "Hold" then
+			Config.Walk.Active = false
 		end
 	end)
 
