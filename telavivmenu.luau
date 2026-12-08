@@ -20,15 +20,12 @@ local mouse = player:GetMouse()
 ----------------------------------------------------------------------
 local Config = {
 	Keys = {
-		Fly           = { Enum.KeyCode.F },
 		Noclip        = { Enum.KeyCode.N },
 		Aimbot        = { Enum.KeyCode.G },
 		SilentAim     = { Enum.KeyCode.I },
 		Camlock       = { Enum.KeyCode.C },
 		RapidFire     = { Enum.KeyCode.U },
 		ESP           = { Enum.KeyCode.H },
-		FlySpeedDown  = { Enum.KeyCode.LeftBracket },
-		FlySpeedUp    = { Enum.KeyCode.RightBracket },
 		WalkSpeedDown = { Enum.KeyCode.Minus },
 		WalkSpeedUp   = { Enum.KeyCode.Equals },
 		WalkFling     = { Enum.KeyCode.T },
@@ -1161,123 +1158,76 @@ RunService.RenderStepped:Connect(function()
 end)
 
 ----------------------------------------------------------------------
--- Fly classique : BodyVelocity + BodyGyro
--- WASD = avancer selon la caméra, Espace = monter, Ctrl gauche = descendre
-----------------------------------------------------------------------
-do -- Orbit : tourne autour d'un joueur
-	local angle, target, nextPick = 0, nil, 0
-	local function valid(p)
-		local c = p and p.Parent and p.Character
-		local h = c and c:FindFirstChildOfClass("Humanoid")
-		return h and h.Health > 0 and c:FindFirstChild("HumanoidRootPart") ~= nil
-	end
-	RunService.Heartbeat:Connect(function(dt)
-		local o = Config.Orbit
-		if not o.Enabled then target = nil return end
-		local _, hum, root = getChar()
-		if not (hum and root and hum.Health > 0) then return end
-		if o.Target ~= "" then
-			local q, found = o.Target:lower(), nil
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= player and (p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
-					found = p
-					break
-				end
-			end
-			target = found
-		elseif not valid(target) or os.clock() > nextPick then
-			nextPick = os.clock() + 1
-			local best, bd = nil, math.huge
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= player and valid(p) then
-					local d = (p.Character.HumanoidRootPart.Position - root.Position).Magnitude
-					if d < bd then best, bd = p, d end
-				end
-			end
-			target = best
-		end
-		if not valid(target) then return end
-		local tr = target.Character.HumanoidRootPart
-		angle = (angle + o.Speed * dt) % (math.pi * 2)
-		local pos = tr.Position + Vector3.new(math.cos(angle) * o.Radius, o.Height, math.sin(angle) * o.Radius)
-		hum.AutoRotate = false
-		root.CFrame = CFrame.lookAt(pos, tr.Position)
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-	end)
-end
-
-do -- Spin Bot : le personnage tourne sur lui-même (visible par les autres)
-	local spinning = false
-	RunService.Heartbeat:Connect(function(dt)
-		local _, hum, root = getChar()
-		local on = Config.SpinBot.Enabled and not Config.Fly.Enabled and not Config.Orbit.Enabled and hum and root and hum.Health > 0
-		if not on then
-			if spinning then
-				spinning = false
-				if hum then hum.AutoRotate = true end
-			end
-			return
-		end
-		spinning = true
-		hum.AutoRotate = false
-		local rot = math.rad(360 * math.max(Config.SpinBot.Speed, 0)) * dt
-		root.CFrame = root.CFrame * CFrame.Angles(0, rot, 0)
-	end)
-end
-
+-- Fly client retravaillé : LinearVelocity + AlignOrientation
+-- Contrôles : WASD + Espace / Ctrl gauche. Activation uniquement depuis le menu.
 do
-	local bv, bg
+	local attachment, velocity, orientation
+	local activeHumanoid
+	local oldAutoRotate
 
-	local function clear()
-		if bv then bv:Destroy() bv = nil end
-		if bg then bg:Destroy() bg = nil end
-		local _, hum = getChar()
-		if hum then
-			hum.PlatformStand = false
-			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+	local function clearFly()
+		if velocity then velocity:Destroy(); velocity = nil end
+		if orientation then orientation:Destroy(); orientation = nil end
+		if attachment then attachment:Destroy(); attachment = nil end
+		if activeHumanoid and activeHumanoid.Parent then
+			if oldAutoRotate ~= nil then activeHumanoid.AutoRotate = oldAutoRotate end
+			activeHumanoid.PlatformStand = false
+			activeHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 		end
+		activeHumanoid = nil
+		oldAutoRotate = nil
 	end
 
 	RunService.RenderStepped:Connect(function()
 		local fly = Config.Fly
 		local _, hum, root = getChar()
 		if not (fly.Enabled and hum and root and hum.Health > 0) then
-			if bv or bg then clear() end
+			if velocity or orientation or attachment then clearFly() end
 			return
 		end
 
-		if not bv or bv.Parent ~= root then
-			if bv then bv:Destroy() end
-			bv = Instance.new("BodyVelocity")
-			bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-			bv.Velocity = Vector3.zero
-			bv.Parent = root
-		end
-		if not bg or bg.Parent ~= root then
-			if bg then bg:Destroy() end
-			bg = Instance.new("BodyGyro")
-			bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-			bg.P = 9e4
-			bg.D = 1e3
-			bg.CFrame = camera.CFrame
-			bg.Parent = root
+		if activeHumanoid ~= hum or not attachment or attachment.Parent ~= root then
+			clearFly()
+			activeHumanoid = hum
+			oldAutoRotate = hum.AutoRotate
+			hum.AutoRotate = false
+			hum:ChangeState(Enum.HumanoidStateType.Physics)
+			attachment = Instance.new("Attachment")
+			attachment.Name = "TelAvivFlyAttachment"
+			attachment.Parent = root
+
+			velocity = Instance.new("LinearVelocity")
+			velocity.Name = "TelAvivFlyVelocity"
+			velocity.Attachment0 = attachment
+			velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+			velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+			velocity.MaxForce = math.huge
+			velocity.VectorVelocity = Vector3.zero
+			velocity.Parent = root
+
+			orientation = Instance.new("AlignOrientation")
+			orientation.Name = "TelAvivFlyOrientation"
+			orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+			orientation.Attachment0 = attachment
+			orientation.RigidityEnabled = false
+			orientation.Responsiveness = 25
+			orientation.MaxTorque = math.huge
+			orientation.CFrame = camera.CFrame.Rotation
+			orientation.Parent = root
 		end
 
-		hum.PlatformStand = true
-
-		local dir = Vector3.zero
-		local cf = camera.CFrame
+		local direction = Vector3.zero
 		if not UIS:GetFocusedTextBox() then
-			if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cf.LookVector end
-			if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cf.LookVector end
-			if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cf.RightVector end
-			if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cf.RightVector end
-			if UIS:IsKeyDown(fly.UpKey) then dir += Vector3.yAxis end
-			if UIS:IsKeyDown(fly.DownKey) then dir -= Vector3.yAxis end
+			local cf = camera.CFrame
+			if UIS:IsKeyDown(Enum.KeyCode.W) then direction += cf.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.S) then direction -= cf.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.D) then direction += cf.RightVector end
+			if UIS:IsKeyDown(Enum.KeyCode.A) then direction -= cf.RightVector end
+			if UIS:IsKeyDown(fly.UpKey) then direction += Vector3.yAxis end
+			if UIS:IsKeyDown(fly.DownKey) then direction -= Vector3.yAxis end
+			orientation.CFrame = cf.Rotation
 		end
-		bv.Velocity = dir.Magnitude > 0 and dir.Unit * math.max(fly.Speed, 0) or Vector3.zero
-		bg.CFrame = cf
+		velocity.VectorVelocity = direction.Magnitude > 0 and direction.Unit * math.max(fly.Speed, 0) or Vector3.zero
 	end)
 end
 
@@ -3885,9 +3835,9 @@ do
 	makeNote("Car Speed : fonctionne lorsque tu conduis un VehicleSeat. Modification locale, sans Remote.")
 	makeToggle("Jump Power perso", function() return Config.Jump.Enabled end, setJumpEnabled)
 	makeStepper("Jump Power", function() return Config.Jump.Power end, setJumpPower, Config.Jump.Step, Config.Jump.Min, Config.Jump.Max)
-	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly, keyLabel(Config.Keys.Fly))
+	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly)
 	makeStepper("Fly Speed", function() return Config.Fly.Speed end, setFlySpeed, Config.Fly.Step, 0, 300)
-	makeNote("Fly classique : WASD + Espace / Ctrl gauche")
+	makeNote("Fly client : WASD pour se déplacer, Espace pour monter, Ctrl gauche pour descendre. Activation depuis ce bouton.")
 
 	makeCard("Nage", "≈", { "Home", "Movement" })
 	makeToggle("Vitesse de nage perso", function() return Config.Swim.Enabled end, setSwimEnabled)
@@ -6025,9 +5975,7 @@ do
 			end
 		end
 
-		if keyIn(keys.Fly, k) then
-			setFly(not Config.Fly.Enabled)
-		elseif keyIn(keys.Noclip, k) then
+		if keyIn(keys.Noclip, k) then
 			setNoclip(not Config.Noclip.Enabled)
 		elseif keyIn(keys.Aimbot, k) then
 			setAimbot(not Config.Aimbot.Enabled)
@@ -6069,10 +6017,6 @@ do
 			addJumpPower(-Config.Jump.Step)
 		elseif keyIn(keys.JumpPowerUp, k) then
 			addJumpPower(Config.Jump.Step)
-		elseif keyIn(keys.FlySpeedDown, k) then
-			addFlySpeed(-Config.Fly.Step)
-		elseif keyIn(keys.FlySpeedUp, k) then
-			addFlySpeed(Config.Fly.Step)
 		elseif keyIn(keys.WalkSpeedDown, k) then
 			addWalkSpeed(-Config.Walk.Step)
 		elseif keyIn(keys.WalkSpeedUp, k) then
