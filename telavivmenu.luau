@@ -87,6 +87,12 @@ local Config = {
 		Step = 4,
 	},
 
+	CarSpeed = {
+		Enabled = false, -- agit uniquement sur le VehicleSeat occupé par le joueur local
+		Speed = 120,     -- vitesse horizontale en studs/seconde
+		Step = 10,
+	},
+
 	Kills = {
 		Enabled = true,   -- notification quand tu tues quelqu'un avec le fling
 		Window = 6,       -- secondes max entre le contact du fling et la mort
@@ -1931,7 +1937,25 @@ local function setSwimSpeed(v) Config.Swim.Speed = math.max(v, 0); Config.Swim.E
 local function setSwimEnabled(v) Config.Swim.Enabled = v; refreshUI() end
 
 local function setWalkEnabled(v) Config.Walk.Enabled = v; refreshUI() end
+local function setCarSpeed(v) Config.CarSpeed.Speed = math.max(v, 0); Config.CarSpeed.Enabled = true; refreshUI() end
+local function setCarSpeedEnabled(v) Config.CarSpeed.Enabled = v; refreshUI() end
 local function setJumpEnabled(v) Config.Jump.Enabled = v; refreshUI() end
+
+-- Car Speed : accélération locale du véhicule conduit (aucun RemoteEvent/RemoteFunction).
+RunService.Heartbeat:Connect(function()
+	local cfg = Config.CarSpeed
+	if not cfg.Enabled then return end
+	local char, hum = getChar()
+	if not char or not hum then return end
+	local seat = hum.SeatPart
+	if not seat or not seat:IsA("VehicleSeat") or seat.Occupant ~= hum then return end
+	local throttle = seat.ThrottleFloat
+	if math.abs(throttle) < 0.01 then return end
+	local root = seat.AssemblyRootPart or seat
+	local velocity = root.AssemblyLinearVelocity
+	local direction = seat.CFrame.LookVector * math.sign(throttle)
+	root.AssemblyLinearVelocity = Vector3.new(direction.X * cfg.Speed * math.abs(throttle), velocity.Y, direction.Z * cfg.Speed * math.abs(throttle))
+end)
 
 ----------------------------------------------------------------------
 -- Fling All (boucle sur tous les joueurs)
@@ -3856,6 +3880,9 @@ do
 	makeToggle("Saut infini", function() return Config.InfJump.Enabled end, setInfJump, keyLabel(Config.Keys.InfJump))
 	makeToggle("Walk Speed perso", function() return Config.Walk.Enabled end, setWalkEnabled)
 	makeStepper("Walk Speed", function() return Config.Walk.Speed end, setWalkSpeed, Config.Walk.Step, 0, 200)
+	makeToggle("Car Speed", function() return Config.CarSpeed.Enabled end, setCarSpeedEnabled)
+	makeStepper("Car Speed", function() return Config.CarSpeed.Speed end, setCarSpeed, Config.CarSpeed.Step, 0, 300)
+	makeNote("Car Speed : fonctionne lorsque tu conduis un VehicleSeat. Modification locale, sans Remote.")
 	makeToggle("Jump Power perso", function() return Config.Jump.Enabled end, setJumpEnabled)
 	makeStepper("Jump Power", function() return Config.Jump.Power end, setJumpPower, Config.Jump.Step, Config.Jump.Min, Config.Jump.Max)
 	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly, keyLabel(Config.Keys.Fly))
