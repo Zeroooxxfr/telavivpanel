@@ -20,12 +20,17 @@ local mouse = player:GetMouse()
 ----------------------------------------------------------------------
 local Config = {
 	Keys = {
+		Fly           = { Enum.KeyCode.F },
+		CarFly        = { Enum.KeyCode.X },
 		Noclip        = { Enum.KeyCode.N },
 		Aimbot        = { Enum.KeyCode.G },
 		SilentAim     = { Enum.KeyCode.I },
 		Camlock       = { Enum.KeyCode.C },
 		RapidFire     = { Enum.KeyCode.U },
 		ESP           = { Enum.KeyCode.H },
+		FlySpeedDown  = { Enum.KeyCode.LeftBracket },
+		FlySpeedUp    = { Enum.KeyCode.RightBracket },
+		WalkSpeed     = { Enum.KeyCode.LeftShift }, -- MAJ : maintien ou bascule selon Walk.Mode
 		WalkSpeedDown = { Enum.KeyCode.Minus },
 		WalkSpeedUp   = { Enum.KeyCode.Equals },
 		WalkFling     = { Enum.KeyCode.T },
@@ -82,11 +87,18 @@ local Config = {
 		Enabled = false, -- false = on ne touche pas au WalkSpeed du jeu
 		Speed = 16,
 		Step = 4,
+		Mode = "Hold", -- Hold = maintenir la touche ; Toggle = appuyer pour activer/désactiver
 	},
 
 	CarSpeed = {
 		Enabled = false, -- agit uniquement sur le VehicleSeat occupé par le joueur local
-		Speed = 120,     -- vitesse horizontale en studs/seconde
+		Speed = 120,
+		Step = 10,
+	},
+
+	CarFly = {
+		Enabled = false, -- vol local du véhicule conduit
+		Speed = 100,
 		Step = 10,
 	},
 
@@ -318,6 +330,7 @@ local Config = {
 -- Utilitaires
 ----------------------------------------------------------------------
 local refreshers = {}
+local listeningKeybind = nil
 local function refreshUI()
 	for _, f in ipairs(refreshers) do f() end
 end
@@ -1158,76 +1171,123 @@ RunService.RenderStepped:Connect(function()
 end)
 
 ----------------------------------------------------------------------
--- Fly client retravaillé : LinearVelocity + AlignOrientation
--- Contrôles : WASD + Espace / Ctrl gauche. Activation uniquement depuis le menu.
-do
-	local attachment, velocity, orientation
-	local activeHumanoid
-	local oldAutoRotate
-
-	local function clearFly()
-		if velocity then velocity:Destroy(); velocity = nil end
-		if orientation then orientation:Destroy(); orientation = nil end
-		if attachment then attachment:Destroy(); attachment = nil end
-		if activeHumanoid and activeHumanoid.Parent then
-			if oldAutoRotate ~= nil then activeHumanoid.AutoRotate = oldAutoRotate end
-			activeHumanoid.PlatformStand = false
-			activeHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+-- Fly classique : BodyVelocity + BodyGyro
+-- WASD = avancer selon la caméra, Espace = monter, Ctrl gauche = descendre
+----------------------------------------------------------------------
+do -- Orbit : tourne autour d'un joueur
+	local angle, target, nextPick = 0, nil, 0
+	local function valid(p)
+		local c = p and p.Parent and p.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		return h and h.Health > 0 and c:FindFirstChild("HumanoidRootPart") ~= nil
+	end
+	RunService.Heartbeat:Connect(function(dt)
+		local o = Config.Orbit
+		if not o.Enabled then target = nil return end
+		local _, hum, root = getChar()
+		if not (hum and root and hum.Health > 0) then return end
+		if o.Target ~= "" then
+			local q, found = o.Target:lower(), nil
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= player and (p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
+					found = p
+					break
+				end
+			end
+			target = found
+		elseif not valid(target) or os.clock() > nextPick then
+			nextPick = os.clock() + 1
+			local best, bd = nil, math.huge
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= player and valid(p) then
+					local d = (p.Character.HumanoidRootPart.Position - root.Position).Magnitude
+					if d < bd then best, bd = p, d end
+				end
+			end
+			target = best
 		end
-		activeHumanoid = nil
-		oldAutoRotate = nil
+		if not valid(target) then return end
+		local tr = target.Character.HumanoidRootPart
+		angle = (angle + o.Speed * dt) % (math.pi * 2)
+		local pos = tr.Position + Vector3.new(math.cos(angle) * o.Radius, o.Height, math.sin(angle) * o.Radius)
+		hum.AutoRotate = false
+		root.CFrame = CFrame.lookAt(pos, tr.Position)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+do -- Spin Bot : le personnage tourne sur lui-même (visible par les autres)
+	local spinning = false
+	RunService.Heartbeat:Connect(function(dt)
+		local _, hum, root = getChar()
+		local on = Config.SpinBot.Enabled and not Config.Fly.Enabled and not Config.Orbit.Enabled and hum and root and hum.Health > 0
+		if not on then
+			if spinning then
+				spinning = false
+				if hum then hum.AutoRotate = true end
+			end
+			return
+		end
+		spinning = true
+		hum.AutoRotate = false
+		local rot = math.rad(360 * math.max(Config.SpinBot.Speed, 0)) * dt
+		root.CFrame = root.CFrame * CFrame.Angles(0, rot, 0)
+	end)
+end
+
+do
+	local bv, bg
+
+	local function clear()
+		if bv then bv:Destroy() bv = nil end
+		if bg then bg:Destroy() bg = nil end
+		local _, hum = getChar()
+		if hum then
+			hum.PlatformStand = false
+			hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
 	end
 
 	RunService.RenderStepped:Connect(function()
 		local fly = Config.Fly
 		local _, hum, root = getChar()
 		if not (fly.Enabled and hum and root and hum.Health > 0) then
-			if velocity or orientation or attachment then clearFly() end
+			if bv or bg then clear() end
 			return
 		end
 
-		if activeHumanoid ~= hum or not attachment or attachment.Parent ~= root then
-			clearFly()
-			activeHumanoid = hum
-			oldAutoRotate = hum.AutoRotate
-			hum.AutoRotate = false
-			hum:ChangeState(Enum.HumanoidStateType.Physics)
-			attachment = Instance.new("Attachment")
-			attachment.Name = "TelAvivFlyAttachment"
-			attachment.Parent = root
-
-			velocity = Instance.new("LinearVelocity")
-			velocity.Name = "TelAvivFlyVelocity"
-			velocity.Attachment0 = attachment
-			velocity.RelativeTo = Enum.ActuatorRelativeTo.World
-			velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-			velocity.MaxForce = math.huge
-			velocity.VectorVelocity = Vector3.zero
-			velocity.Parent = root
-
-			orientation = Instance.new("AlignOrientation")
-			orientation.Name = "TelAvivFlyOrientation"
-			orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
-			orientation.Attachment0 = attachment
-			orientation.RigidityEnabled = false
-			orientation.Responsiveness = 25
-			orientation.MaxTorque = math.huge
-			orientation.CFrame = camera.CFrame.Rotation
-			orientation.Parent = root
+		if not bv or bv.Parent ~= root then
+			if bv then bv:Destroy() end
+			bv = Instance.new("BodyVelocity")
+			bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+			bv.Velocity = Vector3.zero
+			bv.Parent = root
+		end
+		if not bg or bg.Parent ~= root then
+			if bg then bg:Destroy() end
+			bg = Instance.new("BodyGyro")
+			bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+			bg.P = 9e4
+			bg.D = 1e3
+			bg.CFrame = camera.CFrame
+			bg.Parent = root
 		end
 
-		local direction = Vector3.zero
+		hum.PlatformStand = true
+
+		local dir = Vector3.zero
+		local cf = camera.CFrame
 		if not UIS:GetFocusedTextBox() then
-			local cf = camera.CFrame
-			if UIS:IsKeyDown(Enum.KeyCode.W) then direction += cf.LookVector end
-			if UIS:IsKeyDown(Enum.KeyCode.S) then direction -= cf.LookVector end
-			if UIS:IsKeyDown(Enum.KeyCode.D) then direction += cf.RightVector end
-			if UIS:IsKeyDown(Enum.KeyCode.A) then direction -= cf.RightVector end
-			if UIS:IsKeyDown(fly.UpKey) then direction += Vector3.yAxis end
-			if UIS:IsKeyDown(fly.DownKey) then direction -= Vector3.yAxis end
-			orientation.CFrame = cf.Rotation
+			if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cf.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cf.LookVector end
+			if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cf.RightVector end
+			if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cf.RightVector end
+			if UIS:IsKeyDown(fly.UpKey) then dir += Vector3.yAxis end
+			if UIS:IsKeyDown(fly.DownKey) then dir -= Vector3.yAxis end
 		end
-		velocity.VectorVelocity = direction.Magnitude > 0 and direction.Unit * math.max(fly.Speed, 0) or Vector3.zero
+		bv.Velocity = dir.Magnitude > 0 and dir.Unit * math.max(fly.Speed, 0) or Vector3.zero
+		bg.CFrame = cf
 	end)
 end
 
@@ -1873,7 +1933,7 @@ local function setFlySpeed(v) Config.Fly.Speed = math.max(v, 0); refreshUI() end
 local function addFlySpeed(d) setFlySpeed(Config.Fly.Speed + d) end
 local function setWalkSpeed(v)
 	Config.Walk.Speed = math.max(v, 0) -- aucune limite haute
-	Config.Walk.Enabled = true
+	if Config.Walk.Mode == "Toggle" then Config.Walk.Enabled = true end
 	refreshUI()
 end
 local function addWalkSpeed(d)
@@ -1889,9 +1949,10 @@ local function setSwimEnabled(v) Config.Swim.Enabled = v; refreshUI() end
 local function setWalkEnabled(v) Config.Walk.Enabled = v; refreshUI() end
 local function setCarSpeed(v) Config.CarSpeed.Speed = math.max(v, 0); Config.CarSpeed.Enabled = true; refreshUI() end
 local function setCarSpeedEnabled(v) Config.CarSpeed.Enabled = v; refreshUI() end
-local function setJumpEnabled(v) Config.Jump.Enabled = v; refreshUI() end
+local function setCarFly(v) Config.CarFly.Enabled = v; refreshUI() end
+local function setCarFlySpeed(v) Config.CarFly.Speed = math.max(v, 0); refreshUI() end
 
--- Car Speed : accélération locale du véhicule conduit (aucun RemoteEvent/RemoteFunction).
+-- Car Speed : accélère uniquement le VehicleSeat occupé par le joueur local.
 RunService.Heartbeat:Connect(function()
 	local cfg = Config.CarSpeed
 	if not cfg.Enabled then return end
@@ -1906,6 +1967,34 @@ RunService.Heartbeat:Connect(function()
 	local direction = seat.CFrame.LookVector * math.sign(throttle)
 	root.AssemblyLinearVelocity = Vector3.new(direction.X * cfg.Speed * math.abs(throttle), velocity.Y, direction.Z * cfg.Speed * math.abs(throttle))
 end)
+
+-- Car Fly : WASD pour diriger, Espace pour monter et Ctrl gauche pour descendre.
+-- Fonctionne seulement lorsque le joueur conduit un VehicleSeat.
+RunService.Heartbeat:Connect(function()
+	local cfg = Config.CarFly
+	if not cfg.Enabled then return end
+	local _, hum = getChar()
+	if not hum then return end
+	local seat = hum.SeatPart
+	if not seat or not seat:IsA("VehicleSeat") or seat.Occupant ~= hum then return end
+	local root = seat.AssemblyRootPart or seat
+	local cam = workspace.CurrentCamera
+	local forward = cam and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z) or Vector3.new(seat.CFrame.LookVector.X, 0, seat.CFrame.LookVector.Z)
+	local right = cam and Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z) or Vector3.new(seat.CFrame.RightVector.X, 0, seat.CFrame.RightVector.Z)
+	if forward.Magnitude > 0.001 then forward = forward.Unit end
+	if right.Magnitude > 0.001 then right = right.Unit end
+	local move = Vector3.zero
+	if UIS:IsKeyDown(Enum.KeyCode.W) then move += forward end
+	if UIS:IsKeyDown(Enum.KeyCode.S) then move -= forward end
+	if UIS:IsKeyDown(Enum.KeyCode.D) then move += right end
+	if UIS:IsKeyDown(Enum.KeyCode.A) then move -= right end
+	if move.Magnitude > 1 then move = move.Unit end
+	local vertical = 0
+	if UIS:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
+	if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then vertical -= 1 end
+	root.AssemblyLinearVelocity = move * cfg.Speed + Vector3.new(0, vertical * cfg.Speed, 0)
+end)
+local function setJumpEnabled(v) Config.Jump.Enabled = v; refreshUI() end
 
 ----------------------------------------------------------------------
 -- Fling All (boucle sur tous les joueurs)
@@ -2196,6 +2285,132 @@ do
 		table.insert(gradReg, g)
 		return g
 	end
+
+	local function playGalaxyIntro()
+		local playerGui = player:WaitForChild("PlayerGui")
+		local splash = Instance.new("ScreenGui")
+		splash.Name = "TelAvivGalaxyIntro"
+		splash.IgnoreGuiInset = true
+		splash.ResetOnSpawn = false
+		splash.DisplayOrder = 10000
+		splash.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		splash.Parent = playerGui
+
+		local backdrop = Instance.new("Frame")
+		backdrop.Size = UDim2.fromScale(1, 1)
+		backdrop.BackgroundColor3 = Color3.fromRGB(3, 2, 15)
+		backdrop.BorderSizePixel = 0
+		backdrop.ZIndex = 1
+		backdrop.Parent = splash
+		local bgGradient = Instance.new("UIGradient")
+		bgGradient.Rotation = 35
+		bgGradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(5, 3, 24)),
+			ColorSequenceKeypoint.new(0.48, Color3.fromRGB(20, 7, 48)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(2, 5, 22)),
+		})
+		bgGradient.Parent = backdrop
+
+		local galaxy = Instance.new("Frame")
+		galaxy.Name = "GalaxySpiral"
+		galaxy.AnchorPoint = Vector2.new(0.5, 0.5)
+		galaxy.Position = UDim2.fromScale(0.5, 0.5)
+		galaxy.Size = UDim2.fromScale(1.35, 1.35)
+		galaxy.BackgroundTransparency = 1
+		galaxy.ZIndex = 2
+		galaxy.Parent = backdrop
+
+		local rng = Random.new()
+		local stars = {}
+		for i = 1, 220 do
+			local arm = (i % 4) * (math.pi / 2)
+			local radius = math.sqrt(i / 220) * 0.46
+			local angle = arm + radius * 13 + rng:NextNumber(-0.18, 0.18)
+			local x = 0.5 + math.cos(angle) * radius * 1.35
+			local y = 0.5 + math.sin(angle) * radius * 0.82
+			local dot = Instance.new("Frame")
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
+			dot.Position = UDim2.fromScale(x, y)
+			local d = rng:NextInteger(2, 5)
+			dot.Size = UDim2.fromOffset(d, d)
+			dot.BorderSizePixel = 0
+			dot.BackgroundColor3 = Color3.fromHSV(rng:NextNumber(0.56, 0.82), rng:NextNumber(0.25, 0.7), 1)
+			dot.BackgroundTransparency = rng:NextNumber(0.08, 0.4)
+			dot.ZIndex = 3
+			dot.Parent = galaxy
+			local round = Instance.new("UICorner")
+			round.CornerRadius = UDim.new(1, 0)
+			round.Parent = dot
+			table.insert(stars, dot)
+		end
+
+		local core = Instance.new("Frame")
+		core.AnchorPoint = Vector2.new(0.5, 0.5)
+		core.Position = UDim2.fromScale(0.5, 0.5)
+		core.Size = UDim2.fromOffset(190, 190)
+		core.BackgroundColor3 = Color3.fromRGB(111, 69, 255)
+		core.BackgroundTransparency = 0.24
+		core.BorderSizePixel = 0
+		core.ZIndex = 4
+		core.Parent = galaxy
+		local coreRound = Instance.new("UICorner")
+		coreRound.CornerRadius = UDim.new(1, 0)
+		coreRound.Parent = core
+		local coreGradient = Instance.new("UIGradient")
+		coreGradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(64, 34, 180)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(195, 115, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 118, 255)),
+		})
+		coreGradient.Parent = core
+
+		local title = Instance.new("TextLabel")
+		title.AnchorPoint = Vector2.new(0.5, 0.5)
+		title.Position = UDim2.fromScale(0.5, 0.5)
+		title.Size = UDim2.new(0.8, 0, 0, 54)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBlack
+		title.Text = "TEL AVIV MENU"
+		title.TextColor3 = Color3.fromRGB(255, 255, 255)
+		title.TextSize = 27
+		title.TextTransparency = 0.04
+		title.ZIndex = 8
+		title.Parent = backdrop
+		local subtitle = Instance.new("TextLabel")
+		subtitle.AnchorPoint = Vector2.new(0.5, 0.5)
+		subtitle.Position = UDim2.fromScale(0.5, 0.5)
+		subtitle.Size = UDim2.new(0.8, 0, 0, 24)
+		subtitle.Position = UDim2.new(0.5, 0, 0.5, 38)
+		subtitle.BackgroundTransparency = 1
+		subtitle.Font = Enum.Font.GothamMedium
+		subtitle.Text = "INITIALISATION"
+		subtitle.TextColor3 = Color3.fromRGB(190, 180, 255)
+		subtitle.TextSize = 11
+		subtitle.TextTransparency = 0.12
+		subtitle.ZIndex = 8
+		subtitle.Parent = backdrop
+
+		TweenService:Create(galaxy, TweenInfo.new(2.65, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Rotation = 150,
+			Size = UDim2.fromScale(1.72, 1.72),
+		}):Play()
+		TweenService:Create(core, TweenInfo.new(1.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, 1, true), {
+			Size = UDim2.fromOffset(235, 235),
+			BackgroundTransparency = 0.08,
+		}):Play()
+		task.wait(2.45)
+		for _, dot in ipairs(stars) do
+			TweenService:Create(dot, TweenInfo.new(0.42), { BackgroundTransparency = 1 }):Play()
+		end
+		TweenService:Create(core, TweenInfo.new(0.42), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(title, TweenInfo.new(0.35), { TextTransparency = 1 }):Play()
+		TweenService:Create(subtitle, TweenInfo.new(0.35), { TextTransparency = 1 }):Play()
+		TweenService:Create(backdrop, TweenInfo.new(0.48), { BackgroundTransparency = 1 }):Play()
+		task.wait(0.5)
+		splash:Destroy()
+	end
+
+	playGalaxyIntro()
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = M.Name
@@ -3701,6 +3916,44 @@ do
 		register(row, (text:gsub("%s+%[.-%]", "")))
 	end
 
+	local function makeKeybind(text, action)
+		local row = addRow(30)
+		rowLabel(row, text, UDim2.new(1, -122, 1, 0))
+		local btn = Instance.new("TextButton")
+		btn.AnchorPoint = Vector2.new(1, 0.5)
+		btn.Position = UDim2.new(1, -7, 0.5, 0)
+		btn.Size = UDim2.new(0, 108, 0, 23)
+		btn.BackgroundColor3 = T.Bg
+		btn.BorderSizePixel = 0
+		btn.AutoButtonColor = false
+		btn.Font = Enum.Font.Code
+		btn.TextSize = 11
+		btn.TextColor3 = T.Text
+		btn.ZIndex = 5
+		btn.Parent = row
+		corner(btn, 4)
+		local outline = stroke(btn, T.Stroke, 1)
+		local function currentName()
+			local keys = Config.Keys[action]
+			if not keys or not keys[1] then return "Aucune" end
+			if keys[1] == Enum.KeyCode.LeftShift then return "MAJ gauche" end
+			if keys[1] == Enum.KeyCode.RightShift then return "MAJ droite" end
+			return keys[1].Name
+		end
+		btn.Text = currentName()
+		btn.MouseEnter:Connect(function() tw(outline, { Color = T.Accent }, 0.12) end)
+		btn.MouseLeave:Connect(function() tw(outline, { Color = T.Stroke }, 0.12) end)
+		btn.MouseButton1Click:Connect(function()
+			listeningKeybind = action
+			btn.Text = "Appuie..."
+			U.notify("Nouvelle touche pour " .. text .. " (Échap pour annuler)")
+		end)
+		table.insert(refreshers, function()
+			if listeningKeybind ~= action then btn.Text = currentName() end
+		end)
+		register(row, text)
+	end
+
 	local function makeTextAction(text, placeholder, buttonText, callback)
 		local row = addRow(30)
 		local box = makeBox(row, 0, 24, 11)
@@ -3807,7 +4060,12 @@ do
 		register(row, text)
 	end
 
-	local function keyLabel(keys) return keys[1].Name end
+	local function keyLabel(keys)
+		if not keys or not keys[1] then return "" end
+		if keys[1] == Enum.KeyCode.LeftShift then return "MAJ" end
+		if keys[1] == Enum.KeyCode.RightShift then return "MAJ droite" end
+		return keys[1].Name
+	end
 
 	-- raccourcis pour les valeurs de Config
 	local function cfgToggle(text, tbl, key, keyText, after)
@@ -3830,14 +4088,42 @@ do
 	makeToggle("Saut infini", function() return Config.InfJump.Enabled end, setInfJump, keyLabel(Config.Keys.InfJump))
 	makeToggle("Walk Speed perso", function() return Config.Walk.Enabled end, setWalkEnabled)
 	makeStepper("Walk Speed", function() return Config.Walk.Speed end, setWalkSpeed, Config.Walk.Step, 0, 200)
+	makeSegment("Mode de la touche WalkSpeed", { { "Maintenir", "Hold" }, { "Bascule", "Toggle" } },
+		function() return Config.Walk.Mode end,
+		function(v)
+			Config.Walk.Mode = v
+			if v == "Toggle" then Config.Walk.Enabled = false end
+			refreshUI()
+		end)
 	makeToggle("Car Speed", function() return Config.CarSpeed.Enabled end, setCarSpeedEnabled)
 	makeStepper("Car Speed", function() return Config.CarSpeed.Speed end, setCarSpeed, Config.CarSpeed.Step, 0, 300)
-	makeNote("Car Speed : fonctionne lorsque tu conduis un VehicleSeat. Modification locale, sans Remote.")
+	makeNote("Car Speed : accélère le véhicule lorsque tu conduis un VehicleSeat.")
+	makeToggle("Car Fly", function() return Config.CarFly.Enabled end, setCarFly, keyLabel(Config.Keys.CarFly))
+	makeStepper("Car Fly Speed", function() return Config.CarFly.Speed end, setCarFlySpeed, Config.CarFly.Step, 0, 300)
+	makeNote("Car Fly : X pour activer, WASD pour diriger, Espace / Ctrl gauche pour monter ou descendre.")
 	makeToggle("Jump Power perso", function() return Config.Jump.Enabled end, setJumpEnabled)
 	makeStepper("Jump Power", function() return Config.Jump.Power end, setJumpPower, Config.Jump.Step, Config.Jump.Min, Config.Jump.Max)
-	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly)
+	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly, keyLabel(Config.Keys.Fly))
 	makeStepper("Fly Speed", function() return Config.Fly.Speed end, setFlySpeed, Config.Fly.Step, 0, 300)
-	makeNote("Fly client : WASD pour se déplacer, Espace pour monter, Ctrl gauche pour descendre. Activation depuis ce bouton.")
+	makeNote("Fly classique : WASD + Espace / Ctrl gauche")
+
+	makeCard("Keybinds", "⌨", { "Home", "Settings" })
+	makeNote("Clique sur une touche puis appuie sur la nouvelle touche. Échap annule la modification.")
+	local editableBinds = {
+		{ "WalkSpeed", "WalkSpeed" }, { "Fly", "Fly" }, { "Car Fly", "CarFly" }, { "Noclip", "Noclip" },
+		{ "Saut infini", "InfJump" }, { "Click TP", "ClickTP" }, { "Afficher / cacher le menu", "ToggleMenu" },
+		{ "Aimbot", "Aimbot" }, { "Silent Aim", "SilentAim" }, { "Camlock", "Camlock" },
+		{ "Rapid Fire", "RapidFire" }, { "ESP", "ESP" }, { "Fast Mod", "FastMod" },
+		{ "Auto Fire", "AutoFire" }, { "Walk Fling", "WalkFling" }, { "BTools", "BTools" },
+		{ "Mode BTools", "BToolsMode" }, { "TP joueur suivant", "TPNext" }, { "TP joueur précédent", "TPPrev" },
+		{ "Sauver position", "SavePos" }, { "Retour position", "LoadPos" },
+		{ "View suivant", "ViewNext" }, { "Arrêter View", "ViewStop" }, { "Bring", "Bring" },
+		{ "Vitesse Fly -", "FlySpeedDown" }, { "Vitesse Fly +", "FlySpeedUp" },
+		{ "WalkSpeed -", "WalkSpeedDown" }, { "WalkSpeed +", "WalkSpeedUp" },
+		{ "Jump Power -", "JumpPowerDown" }, { "Jump Power +", "JumpPowerUp" },
+		{ "Fling Power -", "FlingPowerDown" }, { "Fling Power +", "FlingPowerUp" },
+	}
+	for _, bind in ipairs(editableBinds) do makeKeybind(bind[1], bind[2]) end
 
 	makeCard("Nage", "≈", { "Home", "Movement" })
 	makeToggle("Vitesse de nage perso", function() return Config.Swim.Enabled end, setSwimEnabled)
@@ -5940,6 +6226,18 @@ do
 	local function S_ctrl_pressed() return UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) end
 
 	UIS.InputBegan:Connect(function(input, processed)
+		if listeningKeybind and input.UserInputType == Enum.UserInputType.Keyboard then
+			local action = listeningKeybind
+			listeningKeybind = nil
+			if input.KeyCode == Enum.KeyCode.Escape then
+				U.notify("Modification de touche annulée")
+			else
+				Config.Keys[action] = { input.KeyCode }
+				U.notify("Touche modifiée : " .. action .. " = " .. input.KeyCode.Name)
+			end
+			refreshUI()
+			return
+		end
 		if processed then return end
 
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -5955,6 +6253,16 @@ do
 
 		local k = input.KeyCode
 		local keys = Config.Keys
+
+		if keyIn(keys.WalkSpeed, k) then
+			if Config.Walk.Mode == "Hold" then
+				Config.Walk.Enabled = true
+			else
+				Config.Walk.Enabled = not Config.Walk.Enabled
+			end
+			refreshUI()
+			return
+		end
 
 		-- raccourcis BTools (prioritaires quand les BTools sont actifs)
 		if Config.BTools.Enabled then
@@ -5975,7 +6283,11 @@ do
 			end
 		end
 
-		if keyIn(keys.Noclip, k) then
+		if keyIn(keys.Fly, k) then
+			setFly(not Config.Fly.Enabled)
+		elseif keyIn(keys.CarFly, k) then
+			setCarFly(not Config.CarFly.Enabled)
+		elseif keyIn(keys.Noclip, k) then
 			setNoclip(not Config.Noclip.Enabled)
 		elseif keyIn(keys.Aimbot, k) then
 			setAimbot(not Config.Aimbot.Enabled)
@@ -6017,6 +6329,10 @@ do
 			addJumpPower(-Config.Jump.Step)
 		elseif keyIn(keys.JumpPowerUp, k) then
 			addJumpPower(Config.Jump.Step)
+		elseif keyIn(keys.FlySpeedDown, k) then
+			addFlySpeed(-Config.Fly.Step)
+		elseif keyIn(keys.FlySpeedUp, k) then
+			addFlySpeed(Config.Fly.Step)
 		elseif keyIn(keys.WalkSpeedDown, k) then
 			addWalkSpeed(-Config.Walk.Step)
 		elseif keyIn(keys.WalkSpeedUp, k) then
@@ -6037,6 +6353,12 @@ do
 	end)
 
 	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Keyboard
+			and keyIn(Config.Keys.WalkSpeed, input.KeyCode)
+			and Config.Walk.Mode == "Hold" then
+			Config.Walk.Enabled = false
+			refreshUI()
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			BTf.onRelease()
 		end
