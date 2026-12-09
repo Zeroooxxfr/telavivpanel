@@ -4180,6 +4180,70 @@ do
 	makeButton("Tout annuler", function() BTf.undoAll() end, true)
 	makeNote("V = outil suivant • Ctrl+D = cloner • Retour arrière = supprimer • Ctrl+clic = multi-sélection • Shift+clic = modèle entier. Tout est client-side.")
 
+	-- AJOUT : sélecteur d'armes et F3X (ne remplace aucune fonction existante)
+	do
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		local assets = ReplicatedStorage:FindFirstChild("Assets")
+		local weaponsFolder = assets and assets:FindFirstChild("Weapons")
+		local toolsFolder = assets and assets:FindFirstChild("Tools")
+		local selectedTools = {}
+		local function addSelectableTool(tool, category)
+			if not tool:IsA("Tool") then return end
+			local pathParts = {}
+			local node = tool
+			while node and node ~= assets do
+				table.insert(pathParts, 1, node.Name)
+				node = node.Parent
+			end
+			local path = table.concat(pathParts, " / ")
+			local key = category .. ":" .. path
+			if selectedTools[key] then return end
+			selectedTools[key] = true
+			makeButton(tool.Name .. "  ·  " .. category, function()
+				local backpack = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack")
+				local character = player.Character
+				if backpack:FindFirstChild(tool.Name) or (character and character:FindFirstChild(tool.Name)) then
+					U.notify(tool.Name .. " est déjà dans ton inventaire")
+					return
+				end
+				-- Copie locale uniquement : le serveur doit accorder l'outil pour qu'il soit répliqué.
+				local clone = tool:Clone()
+				clone.Parent = backpack
+				U.notify("Copie locale ajoutée : " .. tool.Name)
+			end)
+		end
+
+		makeCard("Armes et F3X", "⚒", { "Home", "Misc" })
+		if weaponsFolder then
+			local weaponList = {}
+			for _, item in ipairs(weaponsFolder:GetDescendants()) do
+				if item:IsA("Tool") then table.insert(weaponList, item) end
+			end
+			table.sort(weaponList, function(a, b) return a.Name:lower() < b.Name:lower() end)
+			for _, item in ipairs(weaponList) do addSelectableTool(item, "Arme") end
+		else
+			makeNote("Dossier introuvable : ReplicatedStorage > Assets > Weapons")
+		end
+
+		local f3xList = {}
+		if toolsFolder then
+			for _, item in ipairs(toolsFolder:GetDescendants()) do
+				if item:IsA("Tool") then
+					local lowerName = item.Name:lower()
+					if lowerName:find("f3x", 1, true) or lowerName:find("building tools", 1, true) then
+						table.insert(f3xList, item)
+					end
+				end
+			end
+		end
+		table.sort(f3xList, function(a, b) return a.Name:lower() < b.Name:lower() end)
+		for _, item in ipairs(f3xList) do addSelectableTool(item, "F3X") end
+		if #f3xList == 0 then
+			makeNote("F3X introuvable dans ReplicatedStorage > Assets > Tools (nom contenant F3X ou Building Tools).")
+		end
+		makeNote("Clique sur une arme pour ajouter une copie locale. Pour que l'outil soit réellement donné et utilisable côté serveur, ton jeu doit aussi prévoir une attribution validée par un script serveur.")
+	end
+
 	makeCard("Nextbot Spam", "☠", { "Home", "Misc", "Troll" })
 	makeButton("Spawn Nextbot (x1)", function() spawnLocalNextbot() end)
 	cfgStep("Speed", Config.NextbotSpam, "Speed", 5, 0, 200)
