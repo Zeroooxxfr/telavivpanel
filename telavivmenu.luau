@@ -20,7 +20,7 @@ local mouse = player:GetMouse()
 ----------------------------------------------------------------------
 local Config = {
 	Keys = {
-		Fly           = { Enum.KeyCode.F },
+		Fly           = {}, -- activation uniquement depuis le menu
 		CarFly        = { Enum.KeyCode.X },
 		Noclip        = { Enum.KeyCode.N },
 		Aimbot        = { Enum.KeyCode.G },
@@ -28,11 +28,12 @@ local Config = {
 		Camlock       = { Enum.KeyCode.C },
 		RapidFire     = { Enum.KeyCode.U },
 		ESP           = { Enum.KeyCode.H },
-		FlySpeedDown  = { Enum.KeyCode.LeftBracket },
-		FlySpeedUp    = { Enum.KeyCode.RightBracket },
-		WalkSpeed     = { Enum.KeyCode.LeftShift }, -- MAJ : maintien ou bascule selon Walk.Mode
-		WalkSpeedDown = { Enum.KeyCode.Minus },
-		WalkSpeedUp   = { Enum.KeyCode.Equals },
+		FlySpeedDown  = {}, -- aucune keybind Fly
+		FlySpeedUp    = {}, -- aucune keybind Fly
+		WalkSpeed     = {}, -- aucune keybind
+		WalkSpeedDown = {}, -- aucune keybind WalkSpeed
+		WalkSpeedUp   = {}, -- aucune keybind WalkSpeed
+		CarSpeed      = { Enum.KeyCode.LeftShift }, -- MAJ : maintien ou bascule selon CarSpeed.Mode
 		WalkFling     = { Enum.KeyCode.T },
 		FlingAll      = {}, -- aucune touche
 		FlingPowerDown = { Enum.KeyCode.Comma },
@@ -94,6 +95,7 @@ local Config = {
 		Enabled = false, -- agit uniquement sur le VehicleSeat occupé par le joueur local
 		Speed = 120,
 		Step = 10,
+		Mode = "Hold", -- Hold = maintenir MAJ ; Toggle = appuyer pour activer/désactiver
 	},
 
 	CarFly = {
@@ -1977,7 +1979,11 @@ local function setSwimSpeed(v) Config.Swim.Speed = math.max(v, 0); Config.Swim.E
 local function setSwimEnabled(v) Config.Swim.Enabled = v; refreshUI() end
 
 local function setWalkEnabled(v) Config.Walk.Enabled = v; refreshUI() end
-local function setCarSpeed(v) Config.CarSpeed.Speed = math.max(v, 0); Config.CarSpeed.Enabled = true; refreshUI() end
+local function setCarSpeed(v)
+	Config.CarSpeed.Speed = math.max(v, 0)
+	if Config.CarSpeed.Mode == "Toggle" then Config.CarSpeed.Enabled = true end
+	refreshUI()
+end
 local function setCarSpeedEnabled(v) Config.CarSpeed.Enabled = v; refreshUI() end
 local function setCarFly(v) Config.CarFly.Enabled = v; refreshUI() end
 local function setCarFlySpeed(v) Config.CarFly.Speed = math.max(v, 0); refreshUI() end
@@ -3931,22 +3937,29 @@ do
 			if v == "Toggle" then Config.Walk.Enabled = false end
 			refreshUI()
 		end)
-	makeToggle("Car Speed", function() return Config.CarSpeed.Enabled end, setCarSpeedEnabled)
+	makeToggle("Car Speed", function() return Config.CarSpeed.Enabled end, setCarSpeedEnabled, keyLabel(Config.Keys.CarSpeed))
 	makeStepper("Car Speed", function() return Config.CarSpeed.Speed end, setCarSpeed, Config.CarSpeed.Step, 0, 300)
-	makeNote("Car Speed : accélère le véhicule lorsque tu conduis un VehicleSeat.")
+	makeSegment("Mode de la touche CarSpeed", { { "Maintenir", "Hold" }, { "Bascule", "Toggle" } },
+		function() return Config.CarSpeed.Mode end,
+		function(v)
+			Config.CarSpeed.Mode = v
+			if v == "Toggle" then Config.CarSpeed.Enabled = false end
+			refreshUI()
+		end)
+	makeNote("Car Speed : MAJ pour maintenir ou basculer l'accélération du véhicule.")
 	makeToggle("Car Fly", function() return Config.CarFly.Enabled end, setCarFly, keyLabel(Config.Keys.CarFly))
 	makeStepper("Car Fly Speed", function() return Config.CarFly.Speed end, setCarFlySpeed, Config.CarFly.Step, 0, 300)
 	makeNote("Car Fly : X pour activer, WASD pour diriger, Espace / Ctrl gauche pour monter ou descendre.")
 	makeToggle("Jump Power perso", function() return Config.Jump.Enabled end, setJumpEnabled)
 	makeStepper("Jump Power", function() return Config.Jump.Power end, setJumpPower, Config.Jump.Step, Config.Jump.Min, Config.Jump.Max)
-	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly, keyLabel(Config.Keys.Fly))
+	makeToggle("Fly", function() return Config.Fly.Enabled end, setFly)
 	makeStepper("Fly Speed", function() return Config.Fly.Speed end, setFlySpeed, Config.Fly.Step, 0, 300)
 	makeNote("Fly classique : WASD + Espace / Ctrl gauche")
 
 	makeCard("Keybinds", "⌨", { "Home", "Settings" })
 	makeNote("Clique sur une touche puis appuie sur la nouvelle touche. Échap annule la modification.")
 	local editableBinds = {
-		{ "WalkSpeed", "WalkSpeed" }, { "Fly", "Fly" }, { "Car Fly", "CarFly" }, { "Noclip", "Noclip" },
+		{ "Car Speed", "CarSpeed" }, { "Car Fly", "CarFly" }, { "Noclip", "Noclip" },
 		{ "Saut infini", "InfJump" }, { "Click TP", "ClickTP" }, { "Afficher / cacher le menu", "ToggleMenu" },
 		{ "Aimbot", "Aimbot" }, { "Silent Aim", "SilentAim" }, { "Camlock", "Camlock" },
 		{ "Rapid Fire", "RapidFire" }, { "ESP", "ESP" }, { "Fast Mod", "FastMod" },
@@ -3954,8 +3967,6 @@ do
 		{ "Mode BTools", "BToolsMode" }, { "TP joueur suivant", "TPNext" }, { "TP joueur précédent", "TPPrev" },
 		{ "Sauver position", "SavePos" }, { "Retour position", "LoadPos" },
 		{ "View suivant", "ViewNext" }, { "Arrêter View", "ViewStop" }, { "Bring", "Bring" },
-		{ "Vitesse Fly -", "FlySpeedDown" }, { "Vitesse Fly +", "FlySpeedUp" },
-		{ "WalkSpeed -", "WalkSpeedDown" }, { "WalkSpeed +", "WalkSpeedUp" },
 		{ "Jump Power -", "JumpPowerDown" }, { "Jump Power +", "JumpPowerUp" },
 		{ "Fling Power -", "FlingPowerDown" }, { "Fling Power +", "FlingPowerUp" },
 	}
@@ -6090,11 +6101,11 @@ do
 		local k = input.KeyCode
 		local keys = Config.Keys
 
-		if keyIn(keys.WalkSpeed, k) then
-			if Config.Walk.Mode == "Hold" then
-				Config.Walk.Enabled = true
+		if keyIn(keys.CarSpeed, k) then
+			if Config.CarSpeed.Mode == "Hold" then
+				Config.CarSpeed.Enabled = true
 			else
-				Config.Walk.Enabled = not Config.Walk.Enabled
+				Config.CarSpeed.Enabled = not Config.CarSpeed.Enabled
 			end
 			refreshUI()
 			return
@@ -6119,9 +6130,7 @@ do
 			end
 		end
 
-		if keyIn(keys.Fly, k) then
-			setFly(not Config.Fly.Enabled)
-		elseif keyIn(keys.CarFly, k) then
+		if keyIn(keys.CarFly, k) then
 			setCarFly(not Config.CarFly.Enabled)
 		elseif keyIn(keys.Noclip, k) then
 			setNoclip(not Config.Noclip.Enabled)
@@ -6165,14 +6174,6 @@ do
 			addJumpPower(-Config.Jump.Step)
 		elseif keyIn(keys.JumpPowerUp, k) then
 			addJumpPower(Config.Jump.Step)
-		elseif keyIn(keys.FlySpeedDown, k) then
-			addFlySpeed(-Config.Fly.Step)
-		elseif keyIn(keys.FlySpeedUp, k) then
-			addFlySpeed(Config.Fly.Step)
-		elseif keyIn(keys.WalkSpeedDown, k) then
-			addWalkSpeed(-Config.Walk.Step)
-		elseif keyIn(keys.WalkSpeedUp, k) then
-			addWalkSpeed(Config.Walk.Step)
 		elseif keyIn(keys.ViewStop, k) then
 			stopView()
 			U.notify("View arrêté")
@@ -6190,9 +6191,9 @@ do
 
 	UIS.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.Keyboard
-			and keyIn(Config.Keys.WalkSpeed, input.KeyCode)
-			and Config.Walk.Mode == "Hold" then
-			Config.Walk.Enabled = false
+			and keyIn(Config.Keys.CarSpeed, input.KeyCode)
+			and Config.CarSpeed.Mode == "Hold" then
+			Config.CarSpeed.Enabled = false
 			refreshUI()
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
