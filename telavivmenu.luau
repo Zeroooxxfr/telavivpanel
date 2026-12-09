@@ -4049,6 +4049,26 @@ do
 	cfgToggle("Show Names", Config.ESP, "ShowNames", nil, espAfter)
 	cfgToggle("Show Distance", Config.ESP, "ShowDistance", nil, espAfter)
 	cfgToggle("Team Check", Config.ESP, "TeamCheck", nil, espAfter)
+	makeNote("ESP : portée illimitée — les joueurs présents sur le serveur sont affichés partout sur la carte.")
+
+	makeCard("Script", "⚙", { "Home", "Settings" })
+	makeButton("UNLOAD SCRIPT", function()
+		-- Nettoyage des éléments visuels avant de retirer le menu.
+		Config.ESP.Enabled = false
+		for plr in pairs(espObjects) do clearESP(plr) end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local char = plr.Character
+			if char then
+				local h = char:FindFirstChild("PlayersPageHighlight")
+				if h then h:Destroy() end
+			end
+		end
+		if fovGui then fovGui:Destroy() end
+		if U.gui then U.gui:Destroy() end
+		-- Détruire le LocalScript arrête son exécution.
+		pcall(function() script:Destroy() end)
+	end, true)
+	makeNote("Retire le menu et ses affichages ESP, puis détruit le LocalScript.")
 
 	makeCard("Client Bring", "⇲", { "Home", "Player" })
 	makeToggle("Bring", function() return Config.Bring.Enabled end, setBring, keyLabel(Config.Keys.Bring))
