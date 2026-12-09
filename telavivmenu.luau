@@ -909,7 +909,7 @@ do
 	task.spawn(function()
 		for i, d in ipairs(workspace:GetDescendants()) do
 			if d:IsA("Humanoid") then addHum(d) end
-			if i % 4000 == 0 then task.wait() end
+			if i % 500 == 0 then task.wait() end
 		end
 	end)
 	workspace.DescendantAdded:Connect(function(d) if d:IsA("Humanoid") then addHum(d) end end)
@@ -1048,30 +1048,56 @@ end
 -- Noclip
 ----------------------------------------------------------------------
 local savedCollide = {}
+local noclipParts = {}
+local noclipActive = false
+
+local function restoreNoclip()
+	for p, original in pairs(savedCollide) do
+		if p.Parent then p.CanCollide = original end
+	end
+	table.clear(savedCollide)
+	noclipActive = false
+end
+
+local function trackNoclipPart(p)
+	if not p:IsA("BasePart") then return end
+	noclipParts[p] = true
+	if noclipActive then
+		if savedCollide[p] == nil then savedCollide[p] = p.CanCollide end
+		p.CanCollide = false
+	end
+end
 
 local function onCharacter(char)
-	table.clear(savedCollide)
+	restoreNoclip()
+	table.clear(noclipParts)
+	for _, p in ipairs(char:GetDescendants()) do trackNoclipPart(p) end
+	char.DescendantAdded:Connect(trackNoclipPart)
+	char.DescendantRemoving:Connect(function(p)
+		noclipParts[p] = nil
+		if savedCollide[p] ~= nil then
+			if p.Parent then p.CanCollide = savedCollide[p] end
+			savedCollide[p] = nil
+		end
+	end)
 end
 if player.Character then onCharacter(player.Character) end
 player.CharacterAdded:Connect(onCharacter)
 
+-- Pas de GetDescendants() à chaque frame : on ne met à jour que lors d'un changement d'état.
 RunService.Stepped:Connect(function()
-	local char = player.Character
-	if not char then return end
-
 	local want = Config.Noclip.Enabled and not Config.WalkFling.Enabled
+	if want == noclipActive then return end
 	if want then
-		for _, p in ipairs(char:GetDescendants()) do
-			if p:IsA("BasePart") then
+		noclipActive = true
+		for p in pairs(noclipParts) do
+			if p.Parent then
 				if savedCollide[p] == nil then savedCollide[p] = p.CanCollide end
 				p.CanCollide = false
 			end
 		end
-	elseif next(savedCollide) then
-		for p, v in pairs(savedCollide) do
-			if p.Parent then p.CanCollide = v end
-		end
-		table.clear(savedCollide)
+	else
+		restoreNoclip()
 	end
 end)
 
@@ -1464,8 +1490,12 @@ Players.PlayerAdded:Connect(hookPlayer)
 for _, plr in ipairs(Players:GetPlayers()) do hookPlayer(plr) end
 Players.PlayerRemoving:Connect(clearESP)
 
+local espRefreshAt = 0
 RunService.RenderStepped:Connect(function()
 	if not Config.ESP.Enabled then return end
+	local now = os.clock()
+	if now < espRefreshAt then return end
+	espRefreshAt = now + 0.1
 	local s = Config.ESP
 	local camPos = camera.CFrame.Position
 	for plr, e in pairs(espObjects) do
